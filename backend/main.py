@@ -1,32 +1,51 @@
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pathlib import Path
 import joblib
 
+# Create FastAPI application
 app = FastAPI(
     title="SpamSentry API",
-    description="SMS Spam Detection Backend",
-    version="1.0"
+    description="SMS Spam and Scam Detection System",
+    version="1.0.0"
 )
 
-# Get project directory
+# Allow frontend communication
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
+
+# Project directories
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODEL_DIR = BASE_DIR / "models"
 
-# Load trained model files
-model_path = MODEL_DIR / "spam_model.pkl"
-vectorizer_path = MODEL_DIR / "tfidf_vectorizer.pkl"
+MODEL_PATH = MODEL_DIR / "spam_model.pkl"
+VECTORIZER_PATH = MODEL_DIR / "tfidf_vectorizer.pkl"
 
+# Load trained ML model
 model = None
 vectorizer = None
 
-if model_path.exists() and vectorizer_path.exists():
-    model = joblib.load(model_path)
-    vectorizer = joblib.load(vectorizer_path)
+try:
+    if MODEL_PATH.exists() and VECTORIZER_PATH.exists():
+        model = joblib.load(MODEL_PATH)
+        vectorizer = joblib.load(VECTORIZER_PATH)
+        print("SpamSentry ML model loaded successfully.")
+
+    else:
+        print("ML model files are not available yet.")
+
+except Exception:
+    print("Error loading ML model files.")
 
 
-# Request format
+# SMS request format
 class SMSRequest(BaseModel):
     message: str
 
@@ -35,18 +54,19 @@ class SMSRequest(BaseModel):
 @app.get("/")
 def home():
     return {
-        "message": "Welcome to SpamSentry API",
-        "status": "Running"
+        "project": "SpamSentry",
+        "message": "SMS Spam Detection API is running"
     }
 
 
-# Health endpoint
+# Health check endpoint
 @app.get("/health")
 def health():
     return {
-        "status": "healthy",
-        "model_loaded": model is not None
-        and vectorizer is not None
+        "status": "running",
+        "model_loaded": (
+            model is not None and vectorizer is not None
+        )
     }
 
 
@@ -54,40 +74,52 @@ def health():
 @app.post("/predict")
 def predict_sms(request: SMSRequest):
 
+    # Check whether model is available
     if model is None or vectorizer is None:
         raise HTTPException(
             status_code=503,
-            detail="ML model files are not available"
+            detail="Trained ML model is not available"
         )
 
+    # Check empty message
     if not request.message.strip():
         raise HTTPException(
             status_code=400,
-            detail="Message cannot be empty"
+            detail="SMS message cannot be empty"
         )
 
     try:
-        # Convert SMS into numerical features
+        # Convert SMS into TF-IDF features
         message_vector = vectorizer.transform(
             [request.message]
         )
 
-        # Predict SMS category
+        # Predict spam or ham
         prediction = model.predict(message_vector)[0]
 
-        # Calculate confidence
-        probabilities = model.predict_proba(
-            message_vector
-        )[0]
+        result = str(prediction).upper()
 
-        classes = list(model.classes_)
-        confidence = float(
-            probabilities[classes.index(prediction)]
-        )
+        if result not in ["SPAM", "HAM"]:
+            raise HTTPException(
+                status_code=500,
+                detail="Unexpected prediction label"
+            )
 
-        # Convert prediction to uppercase
-        result = prediction.upper()
+        # Calculate prediction confidence
+        confidence = None
 
+        if hasattr(model, "predict_proba"):
+            probabilities = model.predict_proba(
+                message_vector
+            )[0]
+
+            classes = list(model.classes_)
+
+            confidence = float(
+                probabilities[classes.index(prediction)]
+            )
+
+        # Generate explanation
         if result == "SPAM":
             explanation = "This SMS appears suspicious."
         else:
@@ -95,12 +127,18 @@ def predict_sms(request: SMSRequest):
 
         return {
             "prediction": result,
-            "confidence": round(confidence, 4),
+            "confidence": (
+                round(confidence, 4)
+                if confidence is not None else None
+            ),
             "message": explanation
         }
 
-    except Exception as error:
+    except HTTPException:
+        raise
+
+    except Exception:
         raise HTTPException(
             status_code=500,
-            detail=str(error)
+            detail="Unable to process SMS message"
         )
