@@ -16,5 +16,16 @@ def test_health():
 
 
 def test_empty_message():
-    response = client.post("/predict", json={"message": ""})
+    response = client.post(
+        "/predict",
+        json={"message": ""}
+    )
+    assert response.status_code == 422
+
+
+def test_whitespace_message():
+    response = client.post(
+        "/predict",
+        json={"message": "   "}
+    )
     assert response.status_code == 400
