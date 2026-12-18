@@ -3,7 +3,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000
 export async function predictMessage(message) {
   let response
   const controller = new AbortController()
-  const timeoutId = window.setTimeout(() => controller.abort(), 10000)
+  const timeoutId = window.setTimeout(() => controller.abort(), 60000)
 
   try {
     response = await fetch(`${API_BASE_URL}/predict`, {
